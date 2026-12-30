@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- 复制本文件为 Directory.Build.props.user，并将下方路径改为你的 PVZ 融合版根目录 -->
+    <GameDir>D:\Games\PVZRH\4.2</GameDir>
+  </PropertyGroup>
+</Project>

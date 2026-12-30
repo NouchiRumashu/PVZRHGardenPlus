@@ -1,0 +1,22 @@
+# .NET build outputs
+bin/
+obj/
+dist/
+*.dll
+*.pdb
+*.deps.json
+
+# IDE & user-specific files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+Directory.Build.props.user
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store
