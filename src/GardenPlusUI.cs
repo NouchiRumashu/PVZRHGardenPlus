@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -15,6 +16,15 @@ namespace ZenGardenPlus
         private static GameObject _toastObj;
         private static Text _toastText;
         private static float _toastTimer;
+        private static GameObject _pageBadgeObj;
+        private static RectTransform _pageBadgeRt;
+        private static TextMeshProUGUI _pageBadgeTmp;
+        private static TextMeshProUGUI _pageBadgeShadowTmp;
+        private static Text _pageBadgeFallbackText;
+        private static TMP_FontAsset _cachedGameTmpFont;
+        private static bool _loggedPageBadgeFont = false;
+        private static int _lastScreenW = -1;
+        private static int _lastScreenH = -1;
 
         private static RectTransform _canvasRt;
         private static RectTransform _topBarRt;
@@ -70,6 +80,9 @@ namespace ZenGardenPlus
         private static int _catalogFilter = 0; // 0=全部, 1=已拥有, 2=缺漏清单
         private static string _catalogSearch = "";
         private static Image[] _catFilterBgs = new Image[3];
+        private static GameObject _catExchangeModeRow;
+        private static Image _catMatureBtnBg;
+        private static Image _catSproutBtnBg;
         private static Text _catProgressText;
         private static InputField _catSearchInput;
         private static RectTransform _catListContent;
@@ -115,6 +128,173 @@ namespace ZenGardenPlus
                 _toastObj.SetActive(true);
                 _toastTimer = 3.2f;
             }
+        }
+
+        public static void HidePageBadge()
+        {
+            if (_pageBadgeObj != null && _pageBadgeObj.activeSelf)
+                _pageBadgeObj.SetActive(false);
+        }
+
+        private static bool TmpFontSupportsChinese(TMP_FontAsset f)
+        {
+            if (f == null) return false;
+            try
+            {
+                if (f.HasCharacters("小花")) return true;
+                string missing;
+                if (f.TryAddCharacters("小花", out missing, false) && string.IsNullOrEmpty(missing))
+                    return true;
+            }
+            catch { }
+            return false;
+        }
+
+        private static TMP_FontAsset ResolveGameChineseTmpFont(GardenUI ui)
+        {
+            if (_cachedGameTmpFont != null) return _cachedGameTmpFont;
+
+            // 1. 优先复用原版页码自身字体（若已包含或支持动态加载中文字形）
+            try
+            {
+                if (ui != null && ui.currentPageText != null && ui.currentPageText.font != null &&
+                    TmpFontSupportsChinese(ui.currentPageText.font))
+                {
+                    _cachedGameTmpFont = ui.currentPageText.font;
+                }
+            }
+            catch { }
+
+            // 2. 次选游戏原生全局中文字体 GameAPP.font（图鉴/按钮/界面主字体）
+            if (_cachedGameTmpFont == null)
+            {
+                try
+                {
+                    if (GameAPP.font != null)
+                    {
+                        _cachedGameTmpFont = GameAPP.font;
+                    }
+                }
+                catch { }
+            }
+
+            // 3. 扫描游戏内已加载的支持中文的 TMP_FontAsset
+            if (_cachedGameTmpFont == null)
+            {
+                try
+                {
+                    TMP_FontAsset[] all = Resources.FindObjectsOfTypeAll<TMP_FontAsset>();
+                    if (all != null)
+                    {
+                        for (int i = 0; i < all.Length; i++)
+                        {
+                            if (TmpFontSupportsChinese(all[i]))
+                            {
+                                _cachedGameTmpFont = all[i];
+                                break;
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            if (_cachedGameTmpFont != null && !_loggedPageBadgeFont && Plugin.LogSource != null)
+            {
+                _loggedPageBadgeFont = true;
+                Plugin.LogSource.LogInfo("[ZenGardenPlus] 页名副标题已绑定游戏原生字体: " + _cachedGameTmpFont.name);
+            }
+            return _cachedGameTmpFont;
+        }
+
+        public static void RefreshPageBadge(GardenUI ui)
+        {
+            if (ui == null || ui.inStore || HasOverlayMenuAboveGarden(ui))
+            {
+                HidePageBadge();
+                return;
+            }
+            string customName = GardenMetaStore.GetPageName(ui.currentPage);
+            if (string.IsNullOrEmpty(customName))
+            {
+                HidePageBadge();
+                return;
+            }
+            EnsureUI();
+            if (_pageBadgeObj == null || _pageBadgeRt == null || _canvasRt == null)
+                return;
+
+            TMP_FontAsset gameFont = ResolveGameChineseTmpFont(ui);
+            Color faceColor = new Color(0.95f, 0.78f, 0.36f, 1f);
+            try
+            {
+                if (ui.currentPageText != null)
+                {
+                    Color c = ui.currentPageText.color;
+                    if (c.a > 0.5f && (c.r + c.g + c.b) > 0.3f)
+                        faceColor = c;
+                }
+            }
+            catch { }
+
+            if (gameFont != null && _pageBadgeTmp != null && _pageBadgeShadowTmp != null)
+            {
+                if (_pageBadgeFallbackText != null && _pageBadgeFallbackText.gameObject.activeSelf)
+                    _pageBadgeFallbackText.gameObject.SetActive(false);
+
+                if (_pageBadgeTmp.font != gameFont)
+                {
+                    _pageBadgeTmp.font = gameFont;
+                    _pageBadgeShadowTmp.font = gameFont;
+                    if (gameFont.material != null)
+                    {
+                        _pageBadgeTmp.fontSharedMaterial = gameFont.material;
+                        _pageBadgeShadowTmp.fontSharedMaterial = gameFont.material;
+                    }
+                }
+                if (!_pageBadgeShadowTmp.gameObject.activeSelf) _pageBadgeShadowTmp.gameObject.SetActive(true);
+                if (!_pageBadgeTmp.gameObject.activeSelf) _pageBadgeTmp.gameObject.SetActive(true);
+
+                _pageBadgeTmp.color = faceColor;
+                _pageBadgeTmp.text = customName;
+                _pageBadgeShadowTmp.text = customName;
+            }
+            else if (_pageBadgeFallbackText != null)
+            {
+                if (_pageBadgeTmp != null && _pageBadgeTmp.gameObject.activeSelf) _pageBadgeTmp.gameObject.SetActive(false);
+                if (_pageBadgeShadowTmp != null && _pageBadgeShadowTmp.gameObject.activeSelf) _pageBadgeShadowTmp.gameObject.SetActive(false);
+                if (!_pageBadgeFallbackText.gameObject.activeSelf) _pageBadgeFallbackText.gameObject.SetActive(true);
+                _pageBadgeFallbackText.color = faceColor;
+                _pageBadgeFallbackText.text = customName;
+            }
+
+            float estWidth = Mathf.Clamp(customName.Length * 28f + 48f, 168f, 520f);
+            _pageBadgeRt.sizeDelta = new Vector2(estWidth, 34f);
+
+            // 锚定到原版页码文本 (x/64) 正下方居中
+            Vector2 anchored = new Vector2(0f, 458f);
+            try
+            {
+                if (ui.currentPageText != null && ui.currentPageText.rectTransform != null)
+                {
+                    RectTransform baseRt = ui.currentPageText.rectTransform;
+                    Canvas srcCanvas = ui.currentPageText.canvas;
+                    Camera cam = (srcCanvas != null && srcCanvas.renderMode != RenderMode.ScreenSpaceOverlay)
+                        ? srcCanvas.worldCamera
+                        : null;
+                    Vector3 worldCenter = baseRt.TransformPoint(baseRt.rect.center);
+                    Vector2 screenPt = RectTransformUtility.WorldToScreenPoint(cam, worldCenter);
+                    Vector2 localPt;
+                    if (RectTransformUtility.ScreenPointToLocalPointInRectangle(_canvasRt, screenPt, null, out localPt))
+                    {
+                        anchored = new Vector2(localPt.x, localPt.y - 32f);
+                    }
+                }
+            }
+            catch { }
+
+            _pageBadgeRt.anchoredPosition = anchored;
+            if (!_pageBadgeObj.activeSelf) _pageBadgeObj.SetActive(true);
         }
 
         public static void OnGardenClosed()
@@ -261,10 +441,13 @@ namespace ZenGardenPlus
             }
 
             int whCnt = GardenMetaStore.Data.WarehousePlants.Count;
-            if (_lastObservedPage != ui.currentPage || _lastObservedWarehouseCount != whCnt)
+            if (_lastObservedPage != ui.currentPage || _lastObservedWarehouseCount != whCnt ||
+                _lastScreenW != Screen.width || _lastScreenH != Screen.height)
             {
                 _lastObservedPage = ui.currentPage;
                 _lastObservedWarehouseCount = whCnt;
+                _lastScreenW = Screen.width;
+                _lastScreenH = Screen.height;
                 _dirty = true;
             }
 
@@ -272,6 +455,7 @@ namespace ZenGardenPlus
             {
                 _dirty = false;
                 RefreshTopBar();
+                RefreshPageBadge(ui);
                 if (_drawerOpen) RefreshActiveTab();
             }
         }
@@ -362,6 +546,7 @@ namespace ZenGardenPlus
             _canvasRt = _canvasObj.GetComponent<RectTransform>();
 
             BuildTopBar(_canvasObj.transform);
+            BuildPageBadge(_canvasObj.transform);
             BuildDrawer(_canvasObj.transform);
             BuildToast(_canvasObj.transform);
             ApplySavedPositions();
@@ -587,6 +772,87 @@ namespace ZenGardenPlus
             _toastObj.SetActive(false);
         }
 
+        private static void BuildPageBadge(Transform root)
+        {
+            _pageBadgeObj = new GameObject("PageSubTitleBadge");
+            _pageBadgeRt = _pageBadgeObj.AddComponent<RectTransform>();
+            _pageBadgeRt.SetParent(root, false);
+            _pageBadgeRt.anchorMin = new Vector2(0.5f, 0.5f);
+            _pageBadgeRt.anchorMax = new Vector2(0.5f, 0.5f);
+            _pageBadgeRt.pivot = new Vector2(0.5f, 0.5f);
+            _pageBadgeRt.sizeDelta = new Vector2(240f, 34f);
+            _pageBadgeRt.anchoredPosition = new Vector2(0f, 458f);
+
+            // 1. 偏移纯黑投影层（无矩形黑底板，贴近原版页码投影观感）
+            GameObject shadowObj = new GameObject("ShadowLabel");
+            RectTransform srt = shadowObj.AddComponent<RectTransform>();
+            srt.SetParent(_pageBadgeObj.transform, false);
+            srt.anchorMin = Vector2.zero;
+            srt.anchorMax = Vector2.one;
+            srt.offsetMin = new Vector2(2.2f, -2.2f);
+            srt.offsetMax = new Vector2(2.2f, -2.2f);
+
+            _pageBadgeShadowTmp = shadowObj.AddComponent<TextMeshProUGUI>();
+            _pageBadgeShadowTmp.fontSize = 23f;
+            _pageBadgeShadowTmp.enableAutoSizing = true;
+            _pageBadgeShadowTmp.fontSizeMin = 15f;
+            _pageBadgeShadowTmp.fontSizeMax = 24f;
+            _pageBadgeShadowTmp.fontStyle = FontStyles.Bold;
+            _pageBadgeShadowTmp.color = new Color(0f, 0f, 0f, 0.88f);
+            _pageBadgeShadowTmp.alignment = TextAlignmentOptions.Center;
+            _pageBadgeShadowTmp.enableWordWrapping = false;
+            _pageBadgeShadowTmp.raycastTarget = false;
+
+            // 2. 游戏原生 TMP 主文字层
+            GameObject txtObj = new GameObject("Label");
+            RectTransform trt = txtObj.AddComponent<RectTransform>();
+            trt.SetParent(_pageBadgeObj.transform, false);
+            trt.anchorMin = Vector2.zero;
+            trt.anchorMax = Vector2.one;
+            trt.offsetMin = Vector2.zero;
+            trt.offsetMax = Vector2.zero;
+
+            _pageBadgeTmp = txtObj.AddComponent<TextMeshProUGUI>();
+            _pageBadgeTmp.fontSize = 23f;
+            _pageBadgeTmp.enableAutoSizing = true;
+            _pageBadgeTmp.fontSizeMin = 15f;
+            _pageBadgeTmp.fontSizeMax = 24f;
+            _pageBadgeTmp.fontStyle = FontStyles.Bold;
+            _pageBadgeTmp.color = new Color(0.95f, 0.78f, 0.36f, 1f);
+            _pageBadgeTmp.alignment = TextAlignmentOptions.Center;
+            _pageBadgeTmp.enableWordWrapping = false;
+            _pageBadgeTmp.raycastTarget = false;
+
+            // 3. 极端兜底 UGUI Text（同样无矩形底板，仅保留细描边与阴影）
+            GameObject fbObj = new GameObject("FallbackLabel");
+            RectTransform frt = fbObj.AddComponent<RectTransform>();
+            frt.SetParent(_pageBadgeObj.transform, false);
+            frt.anchorMin = Vector2.zero;
+            frt.anchorMax = Vector2.one;
+            frt.offsetMin = Vector2.zero;
+            frt.offsetMax = Vector2.zero;
+
+            _pageBadgeFallbackText = fbObj.AddComponent<Text>();
+            _pageBadgeFallbackText.font = UiFactory.GetFont();
+            _pageBadgeFallbackText.fontSize = 22;
+            _pageBadgeFallbackText.fontStyle = FontStyle.Bold;
+            _pageBadgeFallbackText.color = new Color(0.95f, 0.78f, 0.36f, 1f);
+            _pageBadgeFallbackText.alignment = TextAnchor.MiddleCenter;
+            _pageBadgeFallbackText.horizontalOverflow = HorizontalWrapMode.Overflow;
+            _pageBadgeFallbackText.verticalOverflow = VerticalWrapMode.Overflow;
+            _pageBadgeFallbackText.raycastTarget = false;
+
+            Shadow sh = fbObj.AddComponent<Shadow>();
+            sh.effectColor = new Color(0f, 0f, 0f, 0.90f);
+            sh.effectDistance = new Vector2(2f, -2f);
+            Outline ol = fbObj.AddComponent<Outline>();
+            ol.effectColor = new Color(0f, 0f, 0f, 0.75f);
+            ol.effectDistance = new Vector2(1f, -1f);
+            fbObj.SetActive(false);
+
+            _pageBadgeObj.SetActive(false);
+        }
+
         private static void BuildDrawer(Transform root)
         {
             // 默认停靠在右侧原版按钮列（宽约225px）左侧，完全不遮挡返回主菜单/翻页/商店/帮助/保卫战/切换场景按钮
@@ -628,7 +894,7 @@ namespace ZenGardenPlus
 
             // 4 个页签按钮
             GameObject tabRow = UiFactory.CreateHorizontalRow("Tabs", _drawerObj.transform, 4f, 34f);
-            string[] tabNames = new string[] { "临时仓库", "页面管理", "收集目录", "护档/睡莲" };
+            string[] tabNames = new string[] { "临时仓库", "页面管理", "收集目录", "护档/外观" };
             for (int i = 0; i < 4; i++)
             {
                 int idx = i;
@@ -758,7 +1024,7 @@ namespace ZenGardenPlus
                 if (!string.IsNullOrEmpty(kw))
                 {
                     PlantType pt = (PlantType)rec.PlantTypeId;
-                    string disp = PlantCatalogHelper.GetPlantDisplayName(pt, rec.LilyDyeType);
+                    string disp = PlantCatalogHelper.GetPlantDisplayName(pt, rec.LilyDyeType, rec.VariantForm);
                     string en = pt.ToString();
                     bool hit =
                         (disp != null && disp.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0) ||
@@ -793,7 +1059,7 @@ namespace ZenGardenPlus
                 HorizontalLayoutGroup chlg = card.GetComponent<HorizontalLayoutGroup>();
                 chlg.padding = new RectOffset(6, 6, 3, 3);
 
-                string pName = PlantCatalogHelper.GetPlantDisplayName((PlantType)rec.PlantTypeId, rec.LilyDyeType);
+                string pName = PlantCatalogHelper.GetPlantDisplayName((PlantType)rec.PlantTypeId, rec.LilyDyeType, rec.VariantForm);
                 string info = string.Format("#{0} {1}  阶{2}/好感{3}", rec.PlantTypeId, pName, rec.GrowStage, rec.Love);
                 Text lbl = UiFactory.CreateText("Txt", card.transform, info, 14, Color.white, TextAnchor.MiddleLeft);
                 lbl.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
@@ -838,7 +1104,8 @@ namespace ZenGardenPlus
 
             // 自定义页名
             GameObject nameRow = UiFactory.CreateHorizontalRow("NameRow", body.transform, 5f, 34f);
-            _pageNameInput = UiFactory.CreateInputField("PageNameInput", nameRow.transform, "输入当前页自定义名称...", 15, 0f, 32f, null);
+            _pageNameInput = UiFactory.CreateInputField("PageNameInput", nameRow.transform, "输入当前页自定义名称（最多20字）...", 15, 0f, 32f, null);
+            _pageNameInput.characterLimit = GardenMetaStore.MaxPageNameLength;
             UiFactory.CreateButton("BtnSaveName", nameRow.transform, "保存页名", 14, ColBtnGreen, Color.white, delegate
             {
                 GardenUI ui = GardenUI.Instance;
@@ -892,7 +1159,7 @@ namespace ZenGardenPlus
             }, 102f, 30f);
 
             // 整页调序
-            AddInfoLabel(body.transform, "整页调序（同步移动植物、页名与睡莲染色）", 13, new Color(0.72f, 0.80f, 0.88f, 1f), 20f);
+            AddInfoLabel(body.transform, "整页调序（同步移动植物、页名、睡莲染色与魔法寒冰形态）", 13, new Color(0.72f, 0.80f, 0.88f, 1f), 20f);
             GameObject swapRow = UiFactory.CreateHorizontalRow("SwapRow", body.transform, 5f, 32f);
             Button bPrev = UiFactory.CreateButton("SwapPrev", swapRow.transform, "←前移一页", 14, ColBtn, Color.white, delegate
             {
@@ -1039,6 +1306,33 @@ namespace ZenGardenPlus
                 RefreshCatalogTab();
             }, 56f, 32f);
 
+            // 金币兑换成长形态选择栏（仅开启金币兑换时显示）
+            _catExchangeModeRow = UiFactory.CreateHorizontalRow("CatExchangeModeRow", body.transform, 5f, 28f);
+            Text modeLbl = UiFactory.CreateText("ModeLbl", _catExchangeModeRow.transform, "兑换入库形态：", 13, new Color(0.84f, 0.92f, 0.98f, 1f), TextAnchor.MiddleLeft);
+            LayoutElement modeLe = modeLbl.gameObject.AddComponent<LayoutElement>();
+            modeLe.preferredWidth = 100f;
+            modeLe.minWidth = 100f;
+
+            Button bMature = UiFactory.CreateButton("BtnExMature", _catExchangeModeRow.transform, "完全成熟体", 13, ColTabActive, Color.white, delegate
+            {
+                if (Plugin.ExchangeMatureByDefault != null) Plugin.ExchangeMatureByDefault.Value = true;
+                _confirmExchangeKey = null;
+                ShowToast("已切换兑换入库形态：完全成熟体（取出即成年满好感）");
+                RefreshCatalogTab();
+            }, 0f, 26f);
+            bMature.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            _catMatureBtnBg = bMature.GetComponent<Image>();
+
+            Button bSprout = UiFactory.CreateButton("BtnExSprout", _catExchangeModeRow.transform, "幼年体(需培育)", 13, ColTabIdle, Color.white, delegate
+            {
+                if (Plugin.ExchangeMatureByDefault != null) Plugin.ExchangeMatureByDefault.Value = false;
+                _confirmExchangeKey = null;
+                ShowToast("已切换兑换入库形态：幼年体（保留浇水培育过程）");
+                RefreshCatalogTab();
+            }, 0f, 26f);
+            bSprout.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            _catSproutBtnBg = bSprout.GetComponent<Image>();
+
             ScrollRect sr;
             _catListContent = UiFactory.CreateScrollView("CatScroll", body.transform, out sr);
             return body;
@@ -1058,6 +1352,17 @@ namespace ZenGardenPlus
             float pct = totalSpecies > 0 ? (100f * ownedSpecies / totalSpecies) : 0f;
             bool exchangeEnabled = Plugin.EnableCatalogExchange != null && Plugin.EnableCatalogExchange.Value;
             bool exchangeOnlyMissing = Plugin.ExchangeOnlyMissing == null || Plugin.ExchangeOnlyMissing.Value;
+            bool exchangeMature = Plugin.ExchangeMatureByDefault == null || Plugin.ExchangeMatureByDefault.Value;
+
+            if (_catExchangeModeRow != null)
+            {
+                _catExchangeModeRow.SetActive(exchangeEnabled);
+                if (exchangeEnabled)
+                {
+                    if (_catMatureBtnBg != null) _catMatureBtnBg.color = exchangeMature ? ColTabActive : ColTabIdle;
+                    if (_catSproutBtnBg != null) _catSproutBtnBg.color = exchangeMature ? ColTabIdle : ColTabActive;
+                }
+            }
 
             if (_catProgressText != null)
             {
@@ -1149,16 +1454,18 @@ namespace ZenGardenPlus
                     UiFactory.CreateButton("CEx", row.transform, btnText, 12,
                         isConfirming ? ColBtnRed : ColBtnWarn, Color.white, delegate
                     {
+                        bool buyMature = Plugin.ExchangeMatureByDefault == null || Plugin.ExchangeMatureByDefault.Value;
+                        string stageDesc = buyMature ? "完全成熟体" : "幼年体·需培育";
                         if (_confirmExchangeKey != exKey)
                         {
                             _confirmExchangeKey = exKey;
-                            ShowToast(string.Format("再次点击确认：花费 {0} 金币兑换 [{1}] 到临时仓库", price, cap.Name));
+                            ShowToast(string.Format("再次点击确认：花费 {0} 金币兑换 [{1}]（{2}）到临时仓库", price, cap.Name, stageDesc));
                             RefreshCatalogTab();
                             return;
                         }
                         _confirmExchangeKey = null;
                         string msg;
-                        PlantCatalogHelper.ExchangePlantWithCoins(cap, out msg);
+                        PlantCatalogHelper.ExchangePlantWithCoins(cap, buyMature, out msg);
                         ShowToast(msg);
                         MarkDirty();
                         RefreshCatalogTab();
@@ -1211,7 +1518,7 @@ namespace ZenGardenPlus
             ScrollRect bkSr;
             _backupListContent = UiFactory.CreateScrollView("BkScroll", body.transform, out bkSr);
 
-            AddInfoLabel(body.transform, "当前页染色睡莲换色（也可按住 Shift 拖对应植物到睡莲上染色）", 13, new Color(0.76f, 0.95f, 0.85f, 1f), 22f);
+            AddInfoLabel(body.transform, "当前页外观切换（魔法寒冰射手形态 / 睡莲染色，睡莲也可 Shift 拖拽染色）", 13, new Color(0.76f, 0.95f, 0.85f, 1f), 22f);
             ScrollRect lilySr;
             _lilyListContent = UiFactory.CreateScrollView("LilyScroll", body.transform, out lilySr);
 
@@ -1223,7 +1530,7 @@ namespace ZenGardenPlus
             List<BackupEntryInfo> backups = GardenMetaStore.ListBackups();
             if (_saveStatusText != null)
             {
-                _saveStatusText.text = string.Format("状态：{0}  |  可用快照：{1} 份\n已修复：平安果白块 · 焰光等新雷出土 · 染色睡莲 · 全息黑曜石 · 二创植物",
+                _saveStatusText.text = string.Format("状态：{0}  |  可用快照：{1} 份\n已修复：平安果 · 新土豆雷 · 染色睡莲 · 全息黑曜石 · 魔法寒冰多形态 · 诅咒植物",
                     GardenMetaStore.LastSaveStatus, backups.Count);
             }
 
@@ -1270,18 +1577,60 @@ namespace ZenGardenPlus
                 }
             }
 
-            // 2. 当前页睡莲染色区
+            // 2. 当前页外观切换区（魔法寒冰射手形态 + 染色睡莲）
             UiFactory.ClearChildren(_lilyListContent);
             GardenUI ui = GardenUI.Instance;
-            int foundLilies = 0;
+            int foundAppearanceCards = 0;
             if (ui != null && !ui.inStore && ui.gardenPlants != null)
             {
+                // 2a. 魔法寒冰射手形态切换
+                for (int i = 0; i < ui.gardenPlants.Count; i++)
+                {
+                    GardenPlant gp = ui.gardenPlants[i];
+                    if (gp == null || gp.data == null || !PlantBugFixPatches.IsMagicSnowPlantId((int)gp.data.thePlantType))
+                        continue;
+                    foundAppearanceCards++;
+                    GardenPlant capGp = gp;
+                    int curForm = GardenMetaStore.GetMagicSnowForm(gp.data.page, gp.data.thePlantColumn, gp.data.thePlantRow);
+
+                    GameObject card = new GameObject("MagicSnowCard" + i);
+                    RectTransform crt = card.AddComponent<RectTransform>();
+                    crt.SetParent(_lilyListContent, false);
+                    card.AddComponent<Image>().color = ColBgCard;
+                    VerticalLayoutGroup cv = card.AddComponent<VerticalLayoutGroup>();
+                    cv.padding = new RectOffset(6, 6, 4, 4);
+                    cv.spacing = 4f;
+                    cv.childControlWidth = true;
+                    cv.childControlHeight = true;
+                    cv.childForceExpandWidth = true;
+                    cv.childForceExpandHeight = false;
+
+                    AddInfoLabel(card.transform, string.Format("魔法寒冰射手 ({0}行{1}列)  当前：{2}",
+                        gp.data.thePlantRow + 1, gp.data.thePlantColumn + 1, PlantBugFixPatches.GetMagicSnowFormLabel(curForm)),
+                        14, new Color(0.76f, 0.92f, 1f, 1f), 22f);
+
+                    GameObject brow = UiFactory.CreateHorizontalRow("MSR", card.transform, 4f, 26f);
+                    for (int k = 0; k < PlantBugFixPatches.MagicSnowFormOrder.Length; k++)
+                    {
+                        int formId = PlantBugFixPatches.MagicSnowFormOrder[k];
+                        string fLabel = PlantBugFixPatches.GetMagicSnowFormLabel(formId);
+                        Button fb = UiFactory.CreateButton("MSF" + formId, brow.transform, fLabel, 12,
+                            formId == curForm ? ColBtnBlue : ColBtn, Color.white, delegate
+                        {
+                            PlantBugFixPatches.SetMagicSnowFormOnPlant(capGp, formId);
+                            RefreshBackupAndLilyTab();
+                        }, 0f, 24f);
+                        fb.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                    }
+                }
+
+                // 2b. 染色睡莲换色
                 for (int i = 0; i < ui.gardenPlants.Count; i++)
                 {
                     GardenPlant gp = ui.gardenPlants[i];
                     if (gp == null || gp.data == null || (int)gp.data.thePlantType != PlantBugFixPatches.PlantIdLilyPad)
                         continue;
-                    foundLilies++;
+                    foundAppearanceCards++;
                     GardenPlant capGp = gp;
                     int curDye = GardenMetaStore.GetLilyDye(gp.data.page, gp.data.thePlantColumn, gp.data.thePlantRow);
 
@@ -1322,9 +1671,9 @@ namespace ZenGardenPlus
                     }
                 }
             }
-            if (foundLilies == 0)
+            if (foundAppearanceCards == 0)
             {
-                AddInfoLabel(_lilyListContent, "当前页没有睡莲（PlantType=12）。翻到有睡莲的页面即可在此一键切换 8 种染色。",
+                AddInfoLabel(_lilyListContent, "当前页没有可切换外观的植物。翻到含魔法寒冰射手（1443）或睡莲（12）的页面即可在此一键切换。",
                     13, new Color(0.70f, 0.75f, 0.80f, 1f), 34f);
             }
         }

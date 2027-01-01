@@ -74,7 +74,7 @@ namespace ZenGardenPlus
             PendingPlaceRecord = rec;
             CreateWarehousePreviews(ui, rec);
             GardenPlusUI.ShowToast(string.Format("已取出 [{0}]：可自由翻页，左键点击空位摆放，右键取消",
-                PlantCatalogHelper.GetPlantDisplayName((PlantType)rec.PlantTypeId, rec.LilyDyeType)));
+                PlantCatalogHelper.GetPlantDisplayName((PlantType)rec.PlantTypeId, rec.LilyDyeType, rec.VariantForm)));
         }
 
         public static void CancelWarehousePlace()
@@ -101,10 +101,13 @@ namespace ZenGardenPlus
                 PlantType pt = (PlantType)rec.PlantTypeId;
                 Transform parent = ui.background != null ? ui.background.transform : ui.transform;
                 PlantBugFixPatches.PendingPreviewLilyDye = rec.LilyDyeType;
+                PlantBugFixPatches.PendingPreviewMagicSnowForm = rec.VariantForm;
                 GardenPlant follow = CreatePlant.SetPlantInGarden(0, 0, pt, parent, true, true, false);
                 PlantBugFixPatches.PendingPreviewLilyDye = rec.LilyDyeType;
+                PlantBugFixPatches.PendingPreviewMagicSnowForm = rec.VariantForm;
                 GardenPlant preview = CreatePlant.SetPlantInGarden(0, 0, pt, parent, true, true, false);
                 PlantBugFixPatches.PendingPreviewLilyDye = 0;
+                PlantBugFixPatches.PendingPreviewMagicSnowForm = 0;
 
                 if (follow != null)
                 {
@@ -123,6 +126,7 @@ namespace ZenGardenPlus
             catch (Exception ex)
             {
                 PlantBugFixPatches.PendingPreviewLilyDye = 0;
+                PlantBugFixPatches.PendingPreviewMagicSnowForm = 0;
                 if (Plugin.LogSource != null)
                     Plugin.LogSource.LogWarning("[ZenGardenPlus] 生成临时仓库预览失败: " + ex.Message);
             }
@@ -152,6 +156,9 @@ namespace ZenGardenPlus
             rec.OrigColumn = d.thePlantColumn;
             rec.OrigRow = d.thePlantRow;
             rec.LilyDyeType = GardenMetaStore.GetLilyDye(d.page, d.thePlantColumn, d.thePlantRow);
+            rec.VariantForm = PlantBugFixPatches.IsMagicSnowPlantId(rec.PlantTypeId)
+                ? GardenMetaStore.GetMagicSnowForm(d.page, d.thePlantColumn, d.thePlantRow)
+                : 0;
             return rec;
         }
 
@@ -166,6 +173,8 @@ namespace ZenGardenPlus
             StoredPlantRecord rec = BuildRecordFromPlantData(pd);
             GardenMetaStore.Data.WarehousePlants.Add(rec);
             GardenMetaStore.SetLilyDye(pd.page, pd.thePlantColumn, pd.thePlantRow, 0);
+            if (PlantBugFixPatches.IsMagicSnowPlantId((int)pd.thePlantType))
+                GardenMetaStore.SetMagicSnowForm(pd.page, pd.thePlantColumn, pd.thePlantRow, 0);
 
             data.allPlants.Remove(pd);
             if (ui.gardenPlants != null) ui.gardenPlants.Remove(plant);
@@ -198,6 +207,8 @@ namespace ZenGardenPlus
             data.allPlants.Add(pd);
             if (rec.LilyDyeType > 0)
                 GardenMetaStore.SetLilyDye(page, col, row, rec.LilyDyeType);
+            if (PlantBugFixPatches.IsMagicSnowPlantId(rec.PlantTypeId) && rec.VariantForm > 0)
+                GardenMetaStore.SetMagicSnowForm(page, col, row, rec.VariantForm);
 
             GardenMetaStore.Data.WarehousePlants.Remove(rec);
 
@@ -434,9 +445,13 @@ namespace ZenGardenPlus
 
                 if (Input.GetMouseButtonDown(0) && hovered != null)
                 {
+                    int hId = (int)hovered.data.thePlantType;
                     string name = PlantCatalogHelper.GetPlantDisplayName(
                         hovered.data.thePlantType,
-                        GardenMetaStore.GetLilyDye(hovered.data.page, hovered.data.thePlantColumn, hovered.data.thePlantRow));
+                        GardenMetaStore.GetLilyDye(hovered.data.page, hovered.data.thePlantColumn, hovered.data.thePlantRow),
+                        PlantBugFixPatches.IsMagicSnowPlantId(hId)
+                            ? GardenMetaStore.GetMagicSnowForm(hovered.data.page, hovered.data.thePlantColumn, hovered.data.thePlantRow)
+                            : 0);
                     if (StorePlantToWarehouse(ui, hovered, true))
                     {
                         try { GameAPP.PlaySound(114, 0.5f, 1f); } catch { }
@@ -640,6 +655,9 @@ namespace ZenGardenPlus
                     GardenMetaStore.MoveLilyDye(
                         _moveOldPage, _moveOldCol, _moveOldRow,
                         plant.data.page, plant.data.thePlantColumn, plant.data.thePlantRow);
+                    GardenMetaStore.MoveMagicSnowForm(
+                        _moveOldPage, _moveOldCol, _moveOldRow,
+                        plant.data.page, plant.data.thePlantColumn, plant.data.thePlantRow);
                 }
 
                 TryRePickupGlove(__instance, glove);
@@ -685,6 +703,7 @@ namespace ZenGardenPlus
             try { b.SetColor(1f, 1f, 1f, 1f); } catch { }
 
             GardenMetaStore.SwapLilyDye(pageA, colA, rowA, pageB, colB, rowB);
+            GardenMetaStore.SwapMagicSnowForm(pageA, colA, rowA, pageB, colB, rowB);
             CleanupGloveAndPreviews(ui);
 
             try { GameAPP.PlaySound(114, 0.5f, 1f); } catch { }
@@ -769,6 +788,7 @@ namespace ZenGardenPlus
         [HarmonyPrefix]
         public static void EnterStorePrefix(GardenUI __instance)
         {
+            PageHookPatches.HidePageSubTitle(__instance);
             StorePickMode = false;
             CancelWarehousePlace();
             CleanupGloveAndPreviews(__instance);

@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using AlmanacData;
 using HarmonyLib;
+using TMPro;
 using UnityEngine;
 using ZenGarden;
 
@@ -36,22 +37,26 @@ namespace ZenGardenPlus
 
     public static class PageHookPatches
     {
+        public static void HidePageSubTitle(GardenUI ui)
+        {
+            GardenPlusUI.HidePageBadge();
+        }
+
         public static void RefreshPageTitle(GardenUI ui)
         {
             if (ui == null || ui.currentPageText == null) return;
-            if (ui.inStore) return;
+            if (ui.inStore)
+            {
+                GardenPlusUI.HidePageBadge();
+                return;
+            }
             try
             {
                 int page = ui.currentPage;
-                string customName = GardenMetaStore.GetPageName(page);
-                if (!string.IsNullOrEmpty(customName))
-                {
-                    ui.currentPageText.text = string.Format("{0}/64  {1}", page + 1, customName);
-                }
-                else
-                {
-                    ui.currentPageText.text = string.Format("{0}/64", page + 1);
-                }
+                // 原版页码框仅保留纯页码，避免左右翻页箭头间狭窄文本强制词中断行与纵向偏位
+                ui.currentPageText.enableWordWrapping = false;
+                ui.currentPageText.text = string.Format("{0}/64", page + 1);
+                GardenPlusUI.RefreshPageBadge(ui);
             }
             catch { }
         }
@@ -506,13 +511,19 @@ namespace ZenGardenPlus
             return custom.ContainsKey(id);
         }
 
-        public static string GetPlantDisplayName(PlantType pt, int lilyDyeType)
+        public static string GetPlantDisplayName(PlantType pt, int lilyDyeType, int variantForm = 0)
         {
             string baseName = GetPlantName(pt);
-            if ((int)pt == PlantBugFixPatches.PlantIdLilyPad && lilyDyeType > 0)
+            int id = (int)pt;
+            if (id == PlantBugFixPatches.PlantIdLilyPad && lilyDyeType > 0)
             {
                 string dyeName = PlantBugFixPatches.GetLilyDyeLabel(lilyDyeType);
                 return baseName + "[" + dyeName + "]";
+            }
+            if (PlantBugFixPatches.IsMagicSnowPlantId(id) && variantForm > 0)
+            {
+                string formName = PlantBugFixPatches.GetMagicSnowFormLabel(variantForm);
+                return baseName + "[" + formName + "]";
             }
             return baseName;
         }
@@ -537,6 +548,12 @@ namespace ZenGardenPlus
             }
             catch { }
 
+            // 诅咒植物与特殊变体中文名兜底
+            if (id == PlantBugFixPatches.PlantIdCursePeashooter) { NameCache[id] = "诅咒豌豆射手"; return NameCache[id]; }
+            if (id == PlantBugFixPatches.PlantIdCurseSunflower) { NameCache[id] = "诅咒向日葵"; return NameCache[id]; }
+            if (id == PlantBugFixPatches.PlantIdCursePumpkin) { NameCache[id] = "诅咒南瓜头"; return NameCache[id]; }
+            if (id == PlantBugFixPatches.PlantIdMagicSnowPea2) { NameCache[id] = "魔法寒冰射手(进阶)"; return NameCache[id]; }
+
             // 尝试从 CustomizeLib 二创植物图鉴读取名称
             try
             {
@@ -559,7 +576,13 @@ namespace ZenGardenPlus
         {
             int id = (int)pt;
             if (id < 0) return true;
-            // 排除动画/炸弹/占位/刷新/抽卡/羁绊/塔防/诅咒等非正常收集条目
+            // 有效诅咒植物按配置开关决定是否计入收集目录
+            if (PlantBugFixPatches.IsCursePlantId(id))
+            {
+                bool allowCurse = Plugin.IncludeCursePlantsInCatalog == null || Plugin.IncludeCursePlantsInCatalog.Value;
+                return !allowCurse;
+            }
+            // 排除动画/炸弹/占位/刷新/抽卡/羁绊/塔防等非正常收集条目
             if (id == 221 || id == 244 || id == 257 || id == 258 || id == 259 || id == 260) return true;
             if (id >= 261 && id <= 299) return true;
             if (id >= 350 && id <= 399) return true;
@@ -623,6 +646,26 @@ namespace ZenGardenPlus
                 int dye = PlantBugFixPatches.LilyDyeOrder[i];
                 if (dye <= 0) continue;
                 AddOrGetEntry(map, (PlantType)PlantBugFixPatches.PlantIdLilyPad, dye, null, false);
+            }
+
+            // 补充诅咒植物条目（按配置开关控制，确保未进入诅咒关卡前也能加载预制体并收录）
+            if (Plugin.IncludeCursePlantsInCatalog == null || Plugin.IncludeCursePlantsInCatalog.Value)
+            {
+                try
+                {
+                    PlantBugFixPatches.EnsureCursePlantsLoaded();
+                    List<PlantType> curseIds = PlantBugFixPatches.GetCursePlantIds();
+                    for (int i = 0; i < curseIds.Count; i++)
+                    {
+                        PlantType pt = curseIds[i];
+                        if (GameAPP.resourcesManager != null && GameAPP.resourcesManager.plantPrefabs != null &&
+                            GameAPP.resourcesManager.plantPrefabs.ContainsKey(pt))
+                        {
+                            AddOrGetEntry(map, pt, 0, null, false);
+                        }
+                    }
+                }
+                catch { }
             }
 
             // 补充所有已安装的 CustomizeLib 二创植物
@@ -793,7 +836,7 @@ namespace ZenGardenPlus
             if (entry == null) return fusion;
             if (entry.LilyDyeType > 0 || entry.InStorePool || entry.TypeId < 200)
                 return normal;
-            if (entry.IsCustomPlant)
+            if (entry.IsCustomPlant || PlantBugFixPatches.IsCursePlantId(entry.TypeId))
                 return fusion;
 
             if (entry.TypeId >= 900 && entry.TypeId < 1000)
@@ -816,6 +859,12 @@ namespace ZenGardenPlus
         }
 
         public static bool ExchangePlantWithCoins(PlantCatalogEntry entry, out string message)
+        {
+            bool mature = Plugin.ExchangeMatureByDefault == null || Plugin.ExchangeMatureByDefault.Value;
+            return ExchangePlantWithCoins(entry, mature, out message);
+        }
+
+        public static bool ExchangePlantWithCoins(PlantCatalogEntry entry, bool mature, out string message)
         {
             message = "";
             if (Plugin.EnableCatalogExchange == null || !Plugin.EnableCatalogExchange.Value)
@@ -854,14 +903,25 @@ namespace ZenGardenPlus
 
             try
             {
-                GardenPlantData fresh = new GardenPlantData(0, 0, entry.Type, 0);
                 StoredPlantRecord rec = new StoredPlantRecord();
                 rec.PlantTypeId = entry.TypeId;
-                rec.GrowStage = fresh.growStage;
-                rec.WaterLevel = fresh.waterLevel;
-                rec.Love = fresh.love;
-                rec.NextTime = fresh.nextTime;
-                rec.NeedTool = (int)fresh.needTool;
+                if (mature)
+                {
+                    rec.GrowStage = 2;
+                    rec.WaterLevel = 0;
+                    rec.Love = 100;
+                    rec.NextTime = 0;
+                    rec.NeedTool = 1;
+                }
+                else
+                {
+                    GardenPlantData fresh = new GardenPlantData(0, 0, entry.Type, 0);
+                    rec.GrowStage = fresh.growStage;
+                    rec.WaterLevel = fresh.waterLevel;
+                    rec.Love = fresh.love;
+                    rec.NextTime = fresh.nextTime;
+                    rec.NeedTool = (int)fresh.needTool;
+                }
                 rec.OrigPage = ui.currentPage;
                 rec.OrigColumn = 0;
                 rec.OrigRow = 0;
@@ -882,7 +942,8 @@ namespace ZenGardenPlus
                 try { GameAPP.PlaySound(114, 0.5f, 1f); } catch { }
 
                 string disp = GetPlantDisplayName(entry.Type, entry.LilyDyeType);
-                message = string.Format("已花费 {0} 金币兑换 [{1}] 并存入临时仓库（剩余金币 {2}）", price, disp, newCoins);
+                string stageLabel = mature ? "完全成熟体" : "幼年体";
+                message = string.Format("已花费 {0} 金币兑换 [{1}]({2}) 并存入临时仓库（剩余金币 {3}）", price, disp, stageLabel, newCoins);
                 return true;
             }
             catch (Exception ex)

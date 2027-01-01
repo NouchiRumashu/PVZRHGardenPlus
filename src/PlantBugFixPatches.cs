@@ -15,6 +15,11 @@ namespace ZenGardenPlus
         public const int PlantIdUltimateTallNut = 913;
         public const int PlantIdTreasureMine = 1296;
         public const int PlantIdFireMine = 1422;
+        public const int PlantIdMagicSnowPea = 1443;
+        public const int PlantIdMagicSnowPea2 = 5001;
+        public const int PlantIdCursePeashooter = 3500;
+        public const int PlantIdCurseSunflower = 3501;
+        public const int PlantIdCursePumpkin = 3502;
         public const float HolographicAlpha = 0.6f;
 
         // 原版 SetPlantInGarden 仅硬编码了早期 4/1007/1009/1231/1232/1240 出土，
@@ -39,8 +44,117 @@ namespace ZenGardenPlus
         private const string HoloRootName = "HolographicRoot";
         private static bool _buildingHoloVisual = false;
 
-        // 用于临时仓库取出染色睡莲生成预览时传递染色类型
+        // 用于临时仓库取出染色睡莲/魔法寒冰射手生成预览时传递形态类型
         public static int PendingPreviewLilyDye = 0;
+        public static int PendingPreviewMagicSnowForm = 0;
+
+        // 魔法寒冰射手 3 种官方魔力等级形象（对应 MagicSnow::Start 的 weakSign / strongSign）
+        public static readonly int[] MagicSnowFormOrder = new int[] { 0, 1, 2 };
+        private static string _magicSnowWeakPath = null;
+        private static string _magicSnowStrongPath = null;
+        private static bool _magicSnowPrefabInspected = false;
+        private static bool _curseLoadAttempted = false;
+
+        public static bool IsMagicSnowPlantId(int id)
+        {
+            return id == PlantIdMagicSnowPea || id == PlantIdMagicSnowPea2;
+        }
+
+        public static bool IsValidMagicSnowForm(int form)
+        {
+            return form >= 0 && form <= 2;
+        }
+
+        public static string GetMagicSnowFormLabel(int form)
+        {
+            if (form == 1) return "魔力1级";
+            if (form == 2) return "魔力2级";
+            return "基础(0级)";
+        }
+
+        public static bool IsCursePlantId(int id)
+        {
+            if (id == PlantIdCursePeashooter || id == PlantIdCurseSunflower || id == PlantIdCursePumpkin)
+                return true;
+            try
+            {
+                if (TypeData.CursePlants != null && TypeData.CursePlants.Contains((PlantType)id))
+                    return true;
+            }
+            catch { }
+            return false;
+        }
+
+        public static List<PlantType> GetCursePlantIds()
+        {
+            List<PlantType> list = new List<PlantType>();
+            HashSet<int> seen = new HashSet<int>();
+            int[] defaults = new int[] { PlantIdCursePeashooter, PlantIdCurseSunflower, PlantIdCursePumpkin };
+            for (int i = 0; i < defaults.Length; i++)
+            {
+                seen.Add(defaults[i]);
+                list.Add((PlantType)defaults[i]);
+            }
+            try
+            {
+                if (TypeData.CursePlants != null)
+                {
+                    foreach (PlantType pt in TypeData.CursePlants)
+                    {
+                        int id = (int)pt;
+                        if (seen.Add(id)) list.Add(pt);
+                    }
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        public static void EnsureCursePlantsLoaded()
+        {
+            try
+            {
+                ResourcesManager rm = GameAPP.resourcesManager;
+                if (rm == null || rm.plantPrefabs == null) return;
+
+                List<PlantType> curseIds = GetCursePlantIds();
+                bool anyMissing = false;
+                for (int i = 0; i < curseIds.Count; i++)
+                {
+                    if (!rm.plantPrefabs.ContainsKey(curseIds[i]))
+                    {
+                        anyMissing = true;
+                        break;
+                    }
+                }
+                if (!anyMissing) return;
+
+                if (!_curseLoadAttempted)
+                {
+                    _curseLoadAttempted = true;
+                    try { rm.LoadCursePlant(); } catch { }
+                }
+
+                // 若 LoadCursePlant 仅写入 _plantPrefabs / _plantPreviews，则补同步默认皮肤到 plantPrefabs / plantPreviews
+                for (int i = 0; i < curseIds.Count; i++)
+                {
+                    PlantType pt = curseIds[i];
+                    if (!rm.plantPrefabs.ContainsKey(pt) && rm._plantPrefabs != null && rm._plantPrefabs.ContainsKey(pt))
+                    {
+                        var prefList = rm._plantPrefabs[pt];
+                        if (prefList != null && prefList.Count > 0 && prefList[0] != null)
+                            rm.plantPrefabs[pt] = prefList[0];
+                    }
+                    if (rm.plantPreviews != null && !rm.plantPreviews.ContainsKey(pt) && rm._plantPreviews != null && rm._plantPreviews.ContainsKey(pt))
+                    {
+                        var prevList = rm._plantPreviews[pt];
+                        if (prevList != null && prevList.Count > 0 && prevList[0] != null)
+                            rm.plantPreviews[pt] = prevList[0];
+                    }
+                }
+            }
+            catch { }
+        }
 
         // 官方 8 种染色睡莲贴图路径（对应 LilyPad::ChangeSprite 源码）
         public static readonly int[] LilyDyeOrder = new int[] { 0, 1, 3, 7, 11, 13, 14, 16, 17 };
@@ -722,10 +836,310 @@ namespace ZenGardenPlus
                 if (id == PlantIdApple) FixAppleWhiteBlock(gp);
                 else if (id == PlantIdLilyPad) FixAndApplyLilyVisual(gp, -1);
                 else if (id == PlantIdHolographicPlant) FixHolographicPlantVisual(gp);
+                else if (IsMagicSnowPlantId(id)) FixAndApplyMagicSnowVisual(gp, -1);
+                else if (IsCursePlantId(id)) FixCursePlantInGarden(gp, id);
             }
         }
 
+        // =================== 5. 魔法寒冰射手多形象修复与切换 (MagicSnowPea = 1443 / 5001) ===================
+
+        [HarmonyPatch(typeof(MagicSnow), "Start")]
+        [HarmonyPrefix]
+        public static bool MagicSnowStartPrefix(MagicSnow __instance)
+        {
+            // 阻止战局 MagicSnow.Start 在花园无 Board 环境下尝试查 BuffMgr 或自毁替换
+            try
+            {
+                if (__instance != null &&
+                    (__instance.GetComponentInParent<GardenPlant>() != null ||
+                     (GardenUI.Instance != null && Board.Instance == null)))
+                {
+                    CacheMagicSnowSignPathsFromComponent(__instance, __instance.transform);
+                    __instance.enabled = false;
+                    return false;
+                }
+            }
+            catch { }
+            return true;
+        }
+
+        private static string GetRelativeTransformPath(Transform root, Transform target)
+        {
+            if (root == null || target == null) return null;
+            if (root == target) return "";
+            List<string> segs = new List<string>();
+            Transform cur = target;
+            while (cur != null && cur != root)
+            {
+                segs.Add(cur.name);
+                cur = cur.parent;
+            }
+            if (cur != root) return null;
+            segs.Reverse();
+            return string.Join("/", segs.ToArray());
+        }
+
+        private static void CacheMagicSnowSignPathsFromComponent(MagicSnow ms, Transform prefabRoot)
+        {
+            if (ms == null || prefabRoot == null) return;
+            try
+            {
+                if (string.IsNullOrEmpty(_magicSnowWeakPath) && ms.weakSign != null)
+                {
+                    string p = GetRelativeTransformPath(prefabRoot, ms.weakSign.transform);
+                    if (!string.IsNullOrEmpty(p)) _magicSnowWeakPath = p;
+                }
+                if (string.IsNullOrEmpty(_magicSnowStrongPath) && ms.strongSign != null)
+                {
+                    string p = GetRelativeTransformPath(prefabRoot, ms.strongSign.transform);
+                    if (!string.IsNullOrEmpty(p)) _magicSnowStrongPath = p;
+                }
+            }
+            catch { }
+        }
+
+        private static void EnsureMagicSnowSignPathsCached()
+        {
+            if (_magicSnowPrefabInspected) return;
+            if (!string.IsNullOrEmpty(_magicSnowWeakPath) && !string.IsNullOrEmpty(_magicSnowStrongPath))
+            {
+                _magicSnowPrefabInspected = true;
+                return;
+            }
+            try
+            {
+                ResourcesManager rm = GameAPP.resourcesManager;
+                if (rm == null || rm.plantPrefabs == null) return;
+                PlantType key = (PlantType)PlantIdMagicSnowPea;
+                if (rm.plantPrefabs.ContainsKey(key))
+                {
+                    GameObject prefab = rm.plantPrefabs[key];
+                    if (prefab != null)
+                    {
+                        MagicSnow ms = prefab.GetComponent<MagicSnow>();
+                        if (ms == null) ms = prefab.GetComponentInChildren<MagicSnow>(true);
+                        if (ms != null)
+                        {
+                            CacheMagicSnowSignPathsFromComponent(ms, prefab.transform);
+                            _magicSnowPrefabInspected = true;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void FindMagicSnowSigns(Transform prefabRoot, out GameObject weakGo, out GameObject strongGo)
+        {
+            weakGo = null;
+            strongGo = null;
+            if (prefabRoot == null) return;
+
+            try
+            {
+                MagicSnow ms = prefabRoot.GetComponent<MagicSnow>();
+                if (ms == null) ms = prefabRoot.GetComponentInChildren<MagicSnow>(true);
+                if (ms != null)
+                {
+                    CacheMagicSnowSignPathsFromComponent(ms, prefabRoot);
+                    weakGo = ms.weakSign;
+                    strongGo = ms.strongSign;
+                    if (weakGo != null || strongGo != null) return;
+                }
+
+                EnsureMagicSnowSignPathsCached();
+                if (!string.IsNullOrEmpty(_magicSnowWeakPath))
+                {
+                    Transform wt = prefabRoot.Find(_magicSnowWeakPath);
+                    if (wt != null) weakGo = wt.gameObject;
+                }
+                if (!string.IsNullOrEmpty(_magicSnowStrongPath))
+                {
+                    Transform st = prefabRoot.Find(_magicSnowStrongPath);
+                    if (st != null) strongGo = st.gameObject;
+                }
+
+                if (weakGo == null || strongGo == null)
+                {
+                    Transform[] all = prefabRoot.GetComponentsInChildren<Transform>(true);
+                    if (all != null)
+                    {
+                        for (int i = 0; i < all.Length; i++)
+                        {
+                            Transform tr = all[i];
+                            if (tr == null || tr == prefabRoot) continue;
+                            string n = tr.name;
+                            if (weakGo == null && (n.IndexOf("weak", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("弱究", StringComparison.Ordinal) >= 0))
+                                weakGo = tr.gameObject;
+                            else if (strongGo == null && (n.IndexOf("strong", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("强究", StringComparison.Ordinal) >= 0))
+                                strongGo = tr.gameObject;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void RegisterSignRenderers(GardenPlant gp, GameObject signGo, bool active)
+        {
+            if (signGo == null) return;
+            if (signGo.activeSelf != active) signGo.SetActive(active);
+            if (!active) return;
+            try
+            {
+                SpriteRenderer[] srs = signGo.GetComponentsInChildren<SpriteRenderer>(true);
+                if (srs == null) return;
+                for (int i = 0; i < srs.Length; i++)
+                {
+                    SpriteRenderer sr = srs[i];
+                    if (sr == null) continue;
+                    sr.enabled = true;
+                    if (gp != null && gp.spriteRenderers != null && !gp.spriteRenderers.Contains(sr))
+                    {
+                        gp.spriteRenderers.Add(sr);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static void FixAndApplyMagicSnowVisual(GardenPlant gp, int explicitForm)
+        {
+            if (gp == null || gp.plantObject == null) return;
+            try
+            {
+                int form = explicitForm;
+                if (form < 0 && gp.data != null)
+                {
+                    form = GardenMetaStore.GetMagicSnowForm(gp.data.page, gp.data.thePlantColumn, gp.data.thePlantRow);
+                }
+                if (!IsValidMagicSnowForm(form)) form = 0;
+
+                Transform head = gp.plantObject.transform;
+                if (head.childCount <= 0) return;
+                Transform prefabRoot = head.GetChild(0);
+                if (prefabRoot == null) return;
+
+                GameObject weakGo, strongGo;
+                FindMagicSnowSigns(prefabRoot, out weakGo, out strongGo);
+                RegisterSignRenderers(gp, weakGo, form >= 1);
+                RegisterSignRenderers(gp, strongGo, form >= 2);
+            }
+            catch { }
+        }
+
+        public static bool SetMagicSnowFormOnPlant(GardenPlant gp, int form)
+        {
+            if (gp == null || gp.data == null || !IsMagicSnowPlantId((int)gp.data.thePlantType))
+                return false;
+            if (!IsValidMagicSnowForm(form)) return false;
+
+            GardenMetaStore.SetMagicSnowForm(gp.data.page, gp.data.thePlantColumn, gp.data.thePlantRow, form);
+            FixAndApplyMagicSnowVisual(gp, form);
+            try { GameAPP.PlaySound(66, 0.5f, 1f); } catch { }
+            GardenPlusUI.MarkDirty();
+            GardenPlusUI.ShowToast("已将魔法寒冰射手切换为: " + GetMagicSnowFormLabel(form));
+            return true;
+        }
+
+        // =================== 6. 诅咒植物入园兼容修复 (3500 / 3501 / 3502) ===================
+
+        [HarmonyPatch(typeof(CursePeashooter), "Start")]
+        [HarmonyPrefix]
+        public static bool CursePeashooterStartPrefix(CursePeashooter __instance)
+        {
+            try
+            {
+                if (__instance != null &&
+                    (__instance.GetComponentInParent<GardenPlant>() != null ||
+                     (GardenUI.Instance != null && Board.Instance == null)))
+                {
+                    __instance.enabled = false;
+                    return false;
+                }
+            }
+            catch { }
+            return true;
+        }
+
+        [HarmonyPatch(typeof(CurseSunflower), "Start")]
+        [HarmonyPrefix]
+        public static bool CurseSunflowerStartPrefix(CurseSunflower __instance)
+        {
+            try
+            {
+                if (__instance != null &&
+                    (__instance.GetComponentInParent<GardenPlant>() != null ||
+                     (GardenUI.Instance != null && Board.Instance == null)))
+                {
+                    __instance.enabled = false;
+                    return false;
+                }
+            }
+            catch { }
+            return true;
+        }
+
+        [HarmonyPatch(typeof(CursePumpkin), "Start")]
+        [HarmonyPrefix]
+        public static bool CursePumpkinStartPrefix(CursePumpkin __instance)
+        {
+            try
+            {
+                if (__instance != null &&
+                    (__instance.GetComponentInParent<GardenPlant>() != null ||
+                     (GardenUI.Instance != null && Board.Instance == null)))
+                {
+                    __instance.enabled = false;
+                    return false;
+                }
+            }
+            catch { }
+            return true;
+        }
+
+        public static void FixCursePlantInGarden(GardenPlant gp, int plantId)
+        {
+            if (gp == null || gp.plantObject == null) return;
+            try
+            {
+                Transform head = gp.plantObject.transform;
+                if (head.childCount <= 0) return;
+                GameObject prefabRoot = head.GetChild(0).gameObject;
+                if (!prefabRoot.activeSelf) prefabRoot.SetActive(true);
+
+                // 确保战局脚本处于禁用态
+                CursePeashooter cp = prefabRoot.GetComponent<CursePeashooter>();
+                if (cp != null) cp.enabled = false;
+                CurseSunflower cs = prefabRoot.GetComponent<CurseSunflower>();
+                if (cs != null) cs.enabled = false;
+                CursePumpkin ck = prefabRoot.GetComponent<CursePumpkin>();
+                if (ck != null) ck.enabled = false;
+
+                // 南瓜类诅咒植物确保渲染层级不被花盆遮挡
+                if (plantId == PlantIdCursePumpkin)
+                {
+                    SortingGroup sg = prefabRoot.GetComponent<SortingGroup>();
+                    if (sg != null && sg.sortingOrder < 5)
+                    {
+                        sg.sortingOrder = 5;
+                    }
+                }
+            }
+            catch { }
+        }
+
         // =================== 统一挂载点 ===================
+
+        [HarmonyPatch(typeof(CreatePlant), "SetPlantInGarden")]
+        [HarmonyPrefix]
+        public static void SetPlantInGardenPrefix(PlantType theSeedType)
+        {
+            if (IsCursePlantId((int)theSeedType))
+            {
+                EnsureCursePlantsLoaded();
+            }
+        }
 
         [HarmonyPatch(typeof(CreatePlant), "SetPlantInGarden")]
         [HarmonyPostfix]
@@ -755,6 +1169,19 @@ namespace ZenGardenPlus
             {
                 FixHolographicPlantVisual(__result);
             }
+            else if (IsMagicSnowPlantId(id))
+            {
+                int form = preview ? PendingPreviewMagicSnowForm : -1;
+                if (!preview && GardenUI.Instance != null && !GardenUI.Instance.inStore)
+                {
+                    form = GardenMetaStore.GetMagicSnowForm(GardenUI.Instance.currentPage, column, row);
+                }
+                FixAndApplyMagicSnowVisual(__result, form);
+            }
+            else if (IsCursePlantId(id))
+            {
+                FixCursePlantInGarden(__result, id);
+            }
             else
             {
                 SanitizeCustomPlantInGarden(__result, id);
@@ -782,6 +1209,14 @@ namespace ZenGardenPlus
             else if (id == PlantIdHolographicPlant)
             {
                 FixHolographicPlantVisual(__instance);
+            }
+            else if (IsMagicSnowPlantId(id))
+            {
+                FixAndApplyMagicSnowVisual(__instance, -1);
+            }
+            else if (IsCursePlantId(id))
+            {
+                FixCursePlantInGarden(__instance, id);
             }
             else
             {

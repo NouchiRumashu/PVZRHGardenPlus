@@ -15,14 +15,16 @@ namespace ZenGardenPlus
     {
         public const string PluginGuid = "com.custom.zengardenplus";
         public const string PluginName = "ZenGardenPlus";
-        public const string PluginVersion = "1.0.4";
+        public const string PluginVersion = "1.0.5";
 
         public static ManualLogSource LogSource;
         public static Harmony HarmonyInstance;
         public static ConfigEntry<KeyCode> TogglePanelKey;
         public static ConfigEntry<int> MaxAutoBackups;
+        public static ConfigEntry<bool> IncludeCursePlantsInCatalog;
         public static ConfigEntry<bool> EnableCatalogExchange;
         public static ConfigEntry<bool> ExchangeOnlyMissing;
+        public static ConfigEntry<bool> ExchangeMatureByDefault;
         public static ConfigEntry<int> ExchangePriceNormal;
         public static ConfigEntry<int> ExchangePriceFusion;
         public static ConfigEntry<int> ExchangePriceUltimate;
@@ -45,6 +47,13 @@ namespace ZenGardenPlus
                 "存档防丢自动保留的滚动快照最大份数"
             );
 
+            IncludeCursePlantsInCatalog = Config.Bind(
+                "Catalog",
+                "IncludeCursePlantsInCatalog",
+                true,
+                "是否在收集目录与金币兑换中收录诅咒植物（诅咒豌豆射手/诅咒向日葵/诅咒南瓜头）"
+            );
+
             EnableCatalogExchange = Config.Bind(
                 "CatalogExchange",
                 "EnableCatalogExchange",
@@ -57,6 +66,13 @@ namespace ZenGardenPlus
                 "ExchangeOnlyMissing",
                 true,
                 "金币兑换是否仅限尚未收集（缺漏）的植物；设为 false 则已拥有植物也可重复兑换"
+            );
+
+            ExchangeMatureByDefault = Config.Bind(
+                "CatalogExchange",
+                "ExchangeMatureByDefault",
+                true,
+                "金币兑换放入临时仓库时是否默认选择完全成熟体（true=完全成熟体，false=需要培育的幼年体；也可在收集目录面板中随时切换）"
             );
 
             ExchangePriceNormal = Config.Bind(
@@ -86,7 +102,7 @@ namespace ZenGardenPlus
             ApplyPatchGroup(typeof(SaveProtectionPatches), "存档防丢补丁");
             ApplyPatchGroup(typeof(GloveAndInteractionPatches), "手套与交互补丁");
             ApplyPatchGroup(typeof(PageHookPatches), "页名与翻页联动补丁");
-            ApplyPatchGroup(typeof(PlantBugFixPatches), "平安果/寻宝雷/染色睡莲/全息黑曜石修复补丁");
+            ApplyPatchGroup(typeof(PlantBugFixPatches), "花园植物显示/形态/诅咒兼容补丁");
 
             try
             {

@@ -23,6 +23,7 @@ namespace ZenGardenPlus
         public int OrigColumn { get; set; }
         public int OrigRow { get; set; }
         public int LilyDyeType { get; set; }
+        public int VariantForm { get; set; }
 
         public StoredPlantRecord()
         {
@@ -35,6 +36,7 @@ namespace ZenGardenPlus
         public Dictionary<string, string> PageNames { get; set; }
         public List<StoredPlantRecord> WarehousePlants { get; set; }
         public Dictionary<string, int> DyedLilies { get; set; }
+        public Dictionary<string, int> MagicSnowForms { get; set; }
         public bool ContinuousGlove { get; set; }
         public bool SwapOnDrop { get; set; }
         public bool HasCustomTopBarPos { get; set; }
@@ -49,6 +51,7 @@ namespace ZenGardenPlus
             PageNames = new Dictionary<string, string>();
             WarehousePlants = new List<StoredPlantRecord>();
             DyedLilies = new Dictionary<string, int>();
+            MagicSnowForms = new Dictionary<string, int>();
             ContinuousGlove = true;
             SwapOnDrop = true;
         }
@@ -123,6 +126,7 @@ namespace ZenGardenPlus
                         if (loaded.PageNames == null) loaded.PageNames = new Dictionary<string, string>();
                         if (loaded.WarehousePlants == null) loaded.WarehousePlants = new List<StoredPlantRecord>();
                         if (loaded.DyedLilies == null) loaded.DyedLilies = new Dictionary<string, int>();
+                        if (loaded.MagicSnowForms == null) loaded.MagicSnowForms = new Dictionary<string, int>();
                         Data = loaded;
                         return;
                     }
@@ -162,10 +166,14 @@ namespace ZenGardenPlus
             return "";
         }
 
+        public const int MaxPageNameLength = 20;
+
         public static void SetPageName(int page, string name)
         {
             string key = page.ToString();
             string trimmed = name == null ? "" : name.Trim();
+            if (trimmed.Length > MaxPageNameLength)
+                trimmed = trimmed.Substring(0, MaxPageNameLength);
             if (string.IsNullOrEmpty(trimmed))
                 Data.PageNames.Remove(key);
             else
@@ -218,18 +226,59 @@ namespace ZenGardenPlus
             Save();
         }
 
-        public static void SwapPagesMetadata(int pageA, int pageB)
+        public static int GetMagicSnowForm(int page, int col, int row)
         {
-            if (pageA == pageB) return;
-            string nameA = GetPageName(pageA);
-            string nameB = GetPageName(pageB);
-            if (string.IsNullOrEmpty(nameB)) Data.PageNames.Remove(pageA.ToString());
-            else Data.PageNames[pageA.ToString()] = nameB;
-            if (string.IsNullOrEmpty(nameA)) Data.PageNames.Remove(pageB.ToString());
-            else Data.PageNames[pageB.ToString()] = nameA;
+            int val;
+            if (Data.MagicSnowForms != null && Data.MagicSnowForms.TryGetValue(MakeCoordKey(page, col, row), out val))
+                return val;
+            return 0;
+        }
 
+        public static void SetMagicSnowForm(int page, int col, int row, int form)
+        {
+            if (Data.MagicSnowForms == null) Data.MagicSnowForms = new Dictionary<string, int>();
+            string key = MakeCoordKey(page, col, row);
+            if (form <= 0) Data.MagicSnowForms.Remove(key);
+            else Data.MagicSnowForms[key] = form;
+            Save();
+        }
+
+        public static void MoveMagicSnowForm(int oldPage, int oldCol, int oldRow, int newPage, int newCol, int newRow)
+        {
+            if (Data.MagicSnowForms == null) return;
+            string oldKey = MakeCoordKey(oldPage, oldCol, oldRow);
+            string newKey = MakeCoordKey(newPage, newCol, newRow);
+            if (oldKey == newKey) return;
+            int val;
+            if (Data.MagicSnowForms.TryGetValue(oldKey, out val))
+            {
+                Data.MagicSnowForms.Remove(oldKey);
+                Data.MagicSnowForms[newKey] = val;
+                Save();
+            }
+        }
+
+        public static void SwapMagicSnowForm(int p1, int c1, int r1, int p2, int c2, int r2)
+        {
+            if (Data.MagicSnowForms == null) return;
+            string k1 = MakeCoordKey(p1, c1, r1);
+            string k2 = MakeCoordKey(p2, c2, r2);
+            int v1 = 0, v2 = 0;
+            bool has1 = Data.MagicSnowForms.TryGetValue(k1, out v1);
+            bool has2 = Data.MagicSnowForms.TryGetValue(k2, out v2);
+            if (!has1 && !has2) return;
+            Data.MagicSnowForms.Remove(k1);
+            Data.MagicSnowForms.Remove(k2);
+            if (has1) Data.MagicSnowForms[k2] = v1;
+            if (has2) Data.MagicSnowForms[k1] = v2;
+            Save();
+        }
+
+        private static Dictionary<string, int> SwapCoordDictPages(Dictionary<string, int> src, int pageA, int pageB)
+        {
             Dictionary<string, int> updated = new Dictionary<string, int>();
-            foreach (KeyValuePair<string, int> kv in Data.DyedLilies)
+            if (src == null) return updated;
+            foreach (KeyValuePair<string, int> kv in src)
             {
                 string[] parts = kv.Key.Split(':');
                 int p, c, r;
@@ -244,7 +293,43 @@ namespace ZenGardenPlus
                     updated[kv.Key] = kv.Value;
                 }
             }
-            Data.DyedLilies = updated;
+            return updated;
+        }
+
+        private static Dictionary<string, int> ShiftCoordDictPages(Dictionary<string, int> src, int fromInclusive, int toExclusive, int delta)
+        {
+            Dictionary<string, int> updated = new Dictionary<string, int>();
+            if (src == null) return updated;
+            foreach (KeyValuePair<string, int> kv in src)
+            {
+                string[] parts = kv.Key.Split(':');
+                int p, c, r;
+                if (parts.Length == 3 && int.TryParse(parts[0], out p) && int.TryParse(parts[1], out c) && int.TryParse(parts[2], out r))
+                {
+                    if (p >= fromInclusive && p < toExclusive)
+                        p += delta;
+                    updated[MakeCoordKey(p, c, r)] = kv.Value;
+                }
+                else
+                {
+                    updated[kv.Key] = kv.Value;
+                }
+            }
+            return updated;
+        }
+
+        public static void SwapPagesMetadata(int pageA, int pageB)
+        {
+            if (pageA == pageB) return;
+            string nameA = GetPageName(pageA);
+            string nameB = GetPageName(pageB);
+            if (string.IsNullOrEmpty(nameB)) Data.PageNames.Remove(pageA.ToString());
+            else Data.PageNames[pageA.ToString()] = nameB;
+            if (string.IsNullOrEmpty(nameA)) Data.PageNames.Remove(pageB.ToString());
+            else Data.PageNames[pageB.ToString()] = nameA;
+
+            Data.DyedLilies = SwapCoordDictPages(Data.DyedLilies, pageA, pageB);
+            Data.MagicSnowForms = SwapCoordDictPages(Data.MagicSnowForms, pageA, pageB);
             Save();
         }
 
@@ -261,23 +346,8 @@ namespace ZenGardenPlus
             }
             Data.PageNames = newNames;
 
-            Dictionary<string, int> newLilies = new Dictionary<string, int>();
-            foreach (KeyValuePair<string, int> kv in Data.DyedLilies)
-            {
-                string[] parts = kv.Key.Split(':');
-                int p, c, r;
-                if (parts.Length == 3 && int.TryParse(parts[0], out p) && int.TryParse(parts[1], out c) && int.TryParse(parts[2], out r))
-                {
-                    if (p >= fromInclusive && p < toExclusive)
-                        p += delta;
-                    newLilies[MakeCoordKey(p, c, r)] = kv.Value;
-                }
-                else
-                {
-                    newLilies[kv.Key] = kv.Value;
-                }
-            }
-            Data.DyedLilies = newLilies;
+            Data.DyedLilies = ShiftCoordDictPages(Data.DyedLilies, fromInclusive, toExclusive, delta);
+            Data.MagicSnowForms = ShiftCoordDictPages(Data.MagicSnowForms, fromInclusive, toExclusive, delta);
             Save();
         }
 
@@ -540,6 +610,74 @@ namespace ZenGardenPlus
 
     public static class SaveProtectionPatches
     {
+        private struct StashedPlantEntry
+        {
+            public int Index;
+            public GardenPlantData Data;
+        }
+
+        private static readonly List<StashedPlantEntry> _stashedMissingPlants = new List<StashedPlantEntry>();
+
+        [HarmonyPatch(typeof(GardenUnifiedData), "LoadPlants")]
+        [HarmonyPrefix]
+        public static void LoadPlantsPrefix(GardenUnifiedData __instance, int page)
+        {
+            _stashedMissingPlants.Clear();
+            if (__instance == null || __instance.allPlants == null) return;
+            try
+            {
+                PlantBugFixPatches.EnsureCursePlantsLoaded();
+                ResourcesManager rm = GameAPP.resourcesManager;
+                if (rm == null || rm.plantPrefabs == null) return;
+
+                for (int i = __instance.allPlants.Count - 1; i >= 0; i--)
+                {
+                    GardenPlantData pd = __instance.allPlants[i];
+                    if (pd == null || pd.page != page) continue;
+                    bool hasPref = rm.plantPrefabs.ContainsKey(pd.thePlantType) && rm.plantPrefabs[pd.thePlantType] != null;
+                    if (!hasPref)
+                    {
+                        _stashedMissingPlants.Add(new StashedPlantEntry { Index = i, Data = pd });
+                        __instance.allPlants.RemoveAt(i);
+                    }
+                }
+                if (_stashedMissingPlants.Count > 0 && Plugin.LogSource != null)
+                {
+                    Plugin.LogSource.LogWarning(string.Format(
+                        "[ZenGardenPlus] 第 {0} 页发现 {1} 株缺少预制体的植物（如未加载的二创植物），已临时跳过加载以防中断整页，并完整保留存档记录。",
+                        page + 1, _stashedMissingPlants.Count));
+                }
+            }
+            catch (Exception ex)
+            {
+                if (Plugin.LogSource != null)
+                    Plugin.LogSource.LogWarning("[ZenGardenPlus] LoadPlantsPrefix 检查异常: " + ex.Message);
+            }
+        }
+
+        [HarmonyPatch(typeof(GardenUnifiedData), "LoadPlants")]
+        [HarmonyFinalizer]
+        public static Exception LoadPlantsFinalizer(GardenUnifiedData __instance, Exception __exception)
+        {
+            if (_stashedMissingPlants.Count > 0 && __instance != null && __instance.allPlants != null)
+            {
+                for (int i = _stashedMissingPlants.Count - 1; i >= 0; i--)
+                {
+                    try
+                    {
+                        int idx = _stashedMissingPlants[i].Index;
+                        if (idx >= 0 && idx <= __instance.allPlants.Count)
+                            __instance.allPlants.Insert(idx, _stashedMissingPlants[i].Data);
+                        else
+                            __instance.allPlants.Add(_stashedMissingPlants[i].Data);
+                    }
+                    catch { }
+                }
+                _stashedMissingPlants.Clear();
+            }
+            return __exception;
+        }
+
         [HarmonyPatch(typeof(GardenUnifiedData), "Save")]
         [HarmonyPrefix]
         public static bool SavePrefix(GardenUnifiedData __instance, string reason)

@@ -1,4 +1,7 @@
 using System;
+using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
@@ -7,17 +10,89 @@ namespace ZenGardenPlus
 {
     public static class UiFactory
     {
+        private delegate void InternalCreateDynamicFontDelegate(IntPtr self, IntPtr fontnames, int size);
         private static Font _uiFont;
+
+        private static bool SupportsChinese(Font f)
+        {
+            if (f == null) return false;
+            try { return f.HasCharacter('花') || f.HasCharacter('中'); }
+            catch { return false; }
+        }
+
+        private static Font TryCreateDynamicOsFont()
+        {
+            try
+            {
+                var icall = IL2CPP.ResolveICall<InternalCreateDynamicFontDelegate>("UnityEngine.Font::Internal_CreateDynamicFont");
+                if (icall == null) return null;
+
+                IntPtr ptr = IL2CPP.il2cpp_object_new(Il2CppClassPointerStore<Font>.NativeClassPtr);
+                if (ptr == IntPtr.Zero) return null;
+
+                Font font = new Font(ptr);
+                Il2CppStringArray names = new Il2CppStringArray(new string[] { "Microsoft YaHei", "SimHei", "Arial" });
+                icall(IL2CPP.Il2CppObjectBaseToPtr(font), IL2CPP.Il2CppObjectBaseToPtr(names), 16);
+                if (font != null)
+                {
+                    font.hideFlags = HideFlags.HideAndDontSave;
+                    return font;
+                }
+            }
+            catch { }
+            return null;
+        }
 
         public static Font GetFont()
         {
             if (_uiFont != null) return _uiFont;
+
+            // 1. 兼容 4.2 / 4.3：直接通过 UnityPlayer 原生 icall 加载系统中文字体（绕过 4.3 托管裁剪）
+            _uiFont = TryCreateDynamicOsFont();
+            if (_uiFont != null) return _uiFont;
+
+            // 2. 尝试从游戏主 TMP_FontAsset 提取源 TTF 字体
             try
             {
-                _uiFont = Font.CreateDynamicFontFromOSFont(
-                    new string[] { "Microsoft YaHei", "SimHei", "Arial" }, 16);
+                if (GameAPP.font != null && GameAPP.font.sourceFontFile != null && SupportsChinese(GameAPP.font.sourceFontFile))
+                {
+                    _uiFont = GameAPP.font.sourceFontFile;
+                    return _uiFont;
+                }
+                TMP_FontAsset[] tmpFonts = Resources.FindObjectsOfTypeAll<TMP_FontAsset>();
+                if (tmpFonts != null)
+                {
+                    for (int i = 0; i < tmpFonts.Length; i++)
+                    {
+                        TMP_FontAsset tf = tmpFonts[i];
+                        if (tf != null && tf.sourceFontFile != null && SupportsChinese(tf.sourceFontFile))
+                        {
+                            _uiFont = tf.sourceFontFile;
+                            return _uiFont;
+                        }
+                    }
+                }
             }
             catch { }
+
+            // 3. 尝试从已加载的 UnityEngine.Font 中找支持中文的字体
+            try
+            {
+                Font[] loadedFonts = Resources.FindObjectsOfTypeAll<Font>();
+                if (loadedFonts != null)
+                {
+                    for (int i = 0; i < loadedFonts.Length; i++)
+                    {
+                        if (SupportsChinese(loadedFonts[i]))
+                        {
+                            _uiFont = loadedFonts[i];
+                            return _uiFont;
+                        }
+                    }
+                }
+            }
+            catch { }
+
             if (_uiFont == null)
             {
                 try { _uiFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); } catch { }
